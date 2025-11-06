@@ -1,217 +1,266 @@
-<!-- Content Wrapper. Contains page content -->
-<div class="content-wrapper">
-  <!-- Content Header (Page header) -->
-  <section class="content-header">
-    <div class="container-fluid">
-      <div class="row mb-2">
-        <div class="col-sm-6">
-          <h1>Editar Contato</h1>
-        </div>
+<?php
+// editar_contato.php
+// Versão corrigida do formulário de edição de contato com lógica de atualização (inclui upload de foto)
 
-      </div>
-    </div><!-- /.container-fluid -->
-  </section>
-  <?php
-    // Inclui o arquivo de conexão com o banco de dados
-    include('../config/conexao.php');
+include('../config/conexao.php'); // ajuste o caminho conforme sua estrutura
 
-    // Verifica se o parâmetro 'id' foi passado via GET
-    if (!isset($_GET['id'])) {
-        // Se não foi passado, redireciona para a página home.php
+// Valida ID vindo por GET
+if (!isset($_GET['id']) || !filter_var($_GET['id'], FILTER_VALIDATE_INT)) {
+    header("Location: home.php");
+    exit;
+}
+$id = (int) $_GET['id'];
+
+// Inicializa variáveis para exibir no form
+$nome = $fone = $email = $foto = '';
+$mensagem = '';
+$errors = [];
+
+// Busca os dados atuais do contato
+try {
+    $select = "SELECT * FROM tb_contatos WHERE id_contatos = :id";
+    $stmt = $conect->prepare($select);
+    $stmt->bindParam(':id', $id, PDO::PARAM_INT);
+    $stmt->execute();
+
+    if ($stmt->rowCount() > 0) {
+        $row = $stmt->fetch(PDO::FETCH_OBJ);
+        $idCont = $row->id_contatos;
+        $nome = $row->nome_contatos;
+        $fone = $row->fone_contatos;
+        $email = $row->email_contatos;
+        $foto = $row->foto_contatos;
+    } else {
+        // id não existe
+        $_SESSION['flash_error'] = "Contato não encontrado.";
         header("Location: home.php");
-        exit; // Encerra o script
+        exit;
+    }
+} catch (PDOException $e) {
+    echo "<strong>ERRO DE SELECT NO PDO: </strong>" . $e->getMessage();
+    exit;
+}
+
+// Processa submissão do formulário
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upContato'])) {
+    // Sanitiza/valida campos
+    $nomePost = trim(filter_input(INPUT_POST, 'nome', FILTER_SANITIZE_FULL_SPECIAL_CHARS));
+    $fonePost = trim(filter_input(INPUT_POST, 'telefone', FILTER_SANITIZE_FULL_SPECIAL_CHARS));
+    $emailPost = trim(filter_input(INPUT_POST, 'email', FILTER_SANITIZE_EMAIL));
+
+    if ($nomePost === '') {
+        $errors[] = "O campo Nome é obrigatório.";
+    }
+    if ($fonePost === '') {
+        $errors[] = "O campo Telefone é obrigatório.";
+    }
+    if ($emailPost === '' || !filter_var($emailPost, FILTER_VALIDATE_EMAIL)) {
+        $errors[] = "Informe um e-mail válido.";
     }
 
-    // Obtém o valor do parâmetro 'id' e filtra como um inteiro
-    $id = filter_input(INPUT_GET, 'id', FILTER_DEFAULT);
+    // Tratamento do arquivo (opcional)
+    $newFileName = null;
+    if (isset($_FILES['foto']) && $_FILES['foto']['error'] !== UPLOAD_ERR_NO_FILE) {
+        $file = $_FILES['foto'];
 
-    // Prepara e executa a consulta para selecionar o contato com base no 'id'
-    $select = "SELECT * FROM tb_contatos WHERE id_contatos=:id";
-    try {
-        $resultado = $conect->prepare($select);
-        $resultado->bindParam(':id', $id, PDO::PARAM_INT);
-        $resultado->execute();
-
-        // Verifica se foi encontrado algum contato com o 'id' especificado
-        $contar = $resultado->rowCount();
-        if ($contar > 0) {
-            // Se encontrado, obtém os dados do contato
-            $show = $resultado->fetch(PDO::FETCH_OBJ);
-            $idCont = $show->id_contatos;
-            $nome = $show->nome_contatos;
-            $fone = $show->fone_contatos;
-            $email = $show->email_contatos;
-            $foto = $show->foto_contatos;'"style="width:250px; border-radius:100%; padding-top:15px;">';
+        // Verifica se envio ocorreu sem erros
+        if ($file['error'] !== UPLOAD_ERR_OK) {
+            $errors[] = "Erro no upload do arquivo.";
         } else {
-            // Se nenhum contato foi encontrado, exibe uma mensagem de erro
-            echo '<div class="alert alert-danger">Não há dados com o id informado!</div>';
+            // Valida tamanho (ex: 2MB) e tipo
+            $maxSize = 2 * 1024 * 1024; // 2MB
+            if ($file['size'] > $maxSize) {
+                $errors[] = "Arquivo muito grande. Máximo 2MB.";
+            } else {
+                // Usa finfo para validar mime-type
+                $finfo = new finfo(FILEINFO_MIME_TYPE);
+                $mime = $finfo->file($file['tmp_name']);
+                $allowed = [
+                    'image/jpeg' => 'jpg',
+                    'image/pjpeg' => 'jpg',
+                    'image/png' => 'png',
+                    'image/gif' => 'gif'
+                ];
+                if (!array_key_exists($mime, $allowed)) {
+                    $errors[] = "Tipo de arquivo não permitido. Use JPG, PNG ou GIF.";
+                } else {
+                    // Prepara diretório de upload
+                    $uploadDir = __DIR__ . '/uploads/contatos/'; // ficará relative ao arquivo atual
+                    if (!is_dir($uploadDir)) {
+                        mkdir($uploadDir, 0755, true);
+                    }
+
+                    // Gera nome único
+                    $ext = $allowed[$mime];
+                    $newFileName = uniqid('foto_', true) . '.' . $ext;
+                    $destination = $uploadDir . $newFileName;
+
+                    if (!move_uploaded_file($file['tmp_name'], $destination)) {
+                        $errors[] = "Falha ao mover o arquivo enviado.";
+                        $newFileName = null;
+                    } else {
+                        // Se quiser, pode ajustar permissões
+                        @chmod($destination, 0644);
+                    }
+                }
+            }
         }
-    } catch (PDOException $e) {
-        // Em caso de erro na consulta PDO, exibe a mensagem de erro
-        echo "<strong>ERRO DE SELECT NO PDO: </strong>" . $e->getMessage();
     }
 
-    ?>
+    // Se não há erros, atualiza o registro
+    if (empty($errors)) {
+        try {
+            if ($newFileName) {
+                // Remove foto antiga se existir (evita remover se é valor vazio)
+                if (!empty($foto)) {
+                    $oldPath = __DIR__ . '/uploads/contatos/' . $foto;
+                    if (file_exists($oldPath)) {
+                        @unlink($oldPath);
+                    }
+                }
 
-  <!-- Main content -->
-  <section class="content">
-    <div class="container-fluid">
+                $sql = "UPDATE tb_contatos
+                        SET nome_contatos = :nome, fone_contatos = :fone, email_contatos = :email, foto_contatos = :foto
+                        WHERE id_contatos = :id";
+                $stmt = $conect->prepare($sql);
+                $stmt->bindParam(':foto', $newFileName, PDO::PARAM_STR);
+            } else {
+                // Atualiza sem mexer na foto
+                $sql = "UPDATE tb_contatos
+                        SET nome_contatos = :nome, fone_contatos = :fone, email_contatos = :email
+                        WHERE id_contatos = :id";
+                $stmt = $conect->prepare($sql);
+            }
 
-      <div class="row">
-        <!-- left column -->
-        <div class="col-md-6">
-          <!-- general form elements -->
-          <div class="card card-primary">
-            <div class="card-header">
-              <h3 class="card-title">editar contato</h3>
-            </div>
-            <!-- /.card-header -->
-            <!-- form start -->
-            <form role="form" action="" method="post" enctype="multipart/form-data">
-              <div class="card-body">
-                <div class="form-group">
-                  <label for="exampleInputEmail1">Nome</label>
-                  <input type="text" class="form-control" name="nome" id="nome" required value="<?php echo $nome; ?>">
-                </div>
-                <div class="form-group">
-                  <label for="exampleInputPassword1">Telefone</label>
-                  <input type="text" class="form-control" name="telefone" id="telefone" required value="<?php echo $fone; ?>">
-                </div>
-                <div class="form-group">
-                  <label for="exampleInputEmail1">Endereço de E-mail</label>
-                  <input type="email" class="form-control" name="email" id="email" required value="<?php echo $email; ?>">
-                </div>
+            $stmt->bindParam(':nome', $nomePost, PDO::PARAM_STR);
+            $stmt->bindParam(':fone', $fonePost, PDO::PARAM_STR);
+            $stmt->bindParam(':email', $emailPost, PDO::PARAM_STR);
+            $stmt->bindParam(':id', $id, PDO::PARAM_INT);
 
-                <div class="form-group">
-                  <label for="exampleInputFile">Foto do contato</label>
-                  <div class="input-group">
-                    <div class="custom-file">
-                      <input type="file" class="custom-file-input" name="foto" id="foto">
-                      <label class="custom-file-label" for="exampleInputFile">Arquivo de imagem</label>
+            $stmt->execute();
+
+            // Atualiza variáveis para exibir valores atualizados no form
+            $nome = $nomePost;
+            $fone = $fonePost;
+            $email = $emailPost;
+            if ($newFileName) {
+                $foto = $newFileName;
+            }
+
+            // Mensagem de sucesso e redirect (ou mantenha na mesma página)
+            $_SESSION['flash_success'] = "Contato atualizado com sucesso.";
+            header("Location: home.php");
+            exit;
+        } catch (PDOException $e) {
+            $errors[] = "Erro ao atualizar no banco: " . $e->getMessage();
+            // Se houve upload e falha na query, opcionalmente remover o novo arquivo pra não deixar lixo
+            if ($newFileName) {
+                $tryPath = __DIR__ . '/uploads/contatos/' . $newFileName;
+                if (file_exists($tryPath)) {
+                    @unlink($tryPath);
+                }
+            }
+        }
+    }
+}
+?>
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Editar Contato</title>
+  <!-- inclua seus CSS/JS (ex: AdminLTE, Bootstrap) -->
+</head>
+<body>
+  <div class="content-wrapper">
+    <section class="content-header">
+      <div class="container-fluid">
+        <h1>Editar Contato</h1>
+      </div>
+    </section>
+
+    <section class="content">
+      <div class="container-fluid">
+        <div class="row">
+          <!-- Form -->
+          <div class="col-md-6">
+            <div class="card card-primary">
+              <div class="card-header"><h3 class="card-title">editar contato</h3></div>
+
+              <?php if (!empty($errors)): ?>
+                <div class="alert alert-danger" role="alert">
+                  <?php foreach ($errors as $err) echo "<div>- " . htmlspecialchars($err) . "</div>"; ?>
+                </div>
+              <?php endif; ?>
+
+              <form role="form" action="" method="post" enctype="multipart/form-data">
+                <div class="card-body">
+                  <div class="form-group">
+                    <label for="nome">Nome</label>
+                    <input type="text" class="form-control" name="nome" id="nome" required value="<?php echo htmlspecialchars($nome); ?>">
+                  </div>
+                  <div class="form-group">
+                    <label for="telefone">Telefone</label>
+                    <input type="text" class="form-control" name="telefone" id="telefone" required value="<?php echo htmlspecialchars($fone); ?>">
+                  </div>
+                  <div class="form-group">
+                    <label for="email">Endereço de E-mail</label>
+                    <input type="email" class="form-control" name="email" id="email" required value="<?php echo htmlspecialchars($email); ?>">
+                  </div>
+
+                  <div class="form-group">
+                    <label for="foto">Foto do contato (opcional)</label>
+                    <div class="input-group">
+                      <div class="custom-file">
+                        <input type="file" class="custom-file-input" name="foto" id="foto" accept="image/*">
+                        <label class="custom-file-label" for="foto">Arquivo de imagem</label>
+                      </div>
                     </div>
-
                   </div>
                 </div>
-              </div>
-              <!-- /.card-body -->
 
-              <div class="card-footer">
-                <button type="submit" name="upContato" class="btn btn-primary">Finalizar edição do contato</button>
-              </div>
-            </form>
-            <?php
-             // Verifica se o formulário foi submetido
-             if (isset($_POST['upContato'])) {
-              // Obtém os dados do formulário
-              $nome = $_POST['nome'];
-              $fone = $_POST['telefone'];
-              $email = $_POST['email'];
-
-              // Verifica se foi feito upload de uma nova foto
-              if (!empty($_FILES['foto']['name'])) {
-                  // Define os formatos permitidos para a foto
-                  $formatP = array("png", "jpg", "jpeg", "gif");
-                  $extensao = pathinfo($_FILES['foto']['name'], PATHINFO_EXTENSION);
-
-                  // Verifica se a extensão do arquivo está entre os formatos permitidos
-                  if (in_array($extensao, $formatP)) {
-                      $pasta = "../img/cont/";
-                      $temporario = $_FILES['foto']['tmp_name'];
-                      $novoNome = uniqid() . ".{$extensao}";
-
-                      // Move o arquivo temporário para a pasta de destino
-                      if (move_uploaded_file($temporario, $pasta . $novoNome)) {
-                          // Se o upload foi bem-sucedido, verifica se há uma foto antiga para deletar
-                          if ($foto && file_exists($pasta . $foto)) {
-                              unlink($pasta . $foto); // Deleta a foto antiga
-                          }
-                      } else {
-                          $mensagem = "Erro, não foi possível fazer o upload do arquivo!";
-                      }
-                  } else {
-                      echo "Formato inválido"; // Se o formato do arquivo não é permitido, exibe mensagem de erro
-                  }
-              } else {
-                  $novoNome = $foto; // Se não foi feito upload de nova foto, mantém o nome da foto antiga
-              }
-
-              // Prepara e executa o comando SQL para atualizar os dados do contato
-              $update = "UPDATE tb_contatos SET nome_contatos=:nome, fone_contatos=:fone, email_contatos=:email, foto_contatos=:foto WHERE id_contatos=:id";
-              try {
-                  $result = $conect->prepare($update);
-                  $result->bindParam(':id', $id, PDO::PARAM_STR);
-                  $result->bindParam(':nome', $nome, PDO::PARAM_STR);
-                  $result->bindParam(':fone', $fone, PDO::PARAM_STR);
-                  $result->bindParam(':email', $email, PDO::PARAM_STR);
-                  $result->bindParam(':foto', $novoNome, PDO::PARAM_STR);
-                  $result->execute();
-
-                  // Verifica se a atualização foi bem-sucedida
-                  $contar = $result->rowCount();
-                  if ($contar > 0) {
-                      // Se sim, exibe uma mensagem de sucesso e redireciona após 5 segundos
-                      echo '<div class="container">
-                                <div class="alert alert-success alert-dismissible">
-                                    <button type="button" class="close" data-dismiss="alert" aria-hidden="true">&times;</button>
-                                    <h5><i class="icon fas fa-check"></i> Ok !!!</h5>
-                                    Os dados foram atualizados com sucesso.
-                                </div>
-                            </div>';
-                      header("Refresh: 1, home.php");
-                  } else {
-                      // Se não, exibe uma mensagem de erro
-                      echo '<div class="alert alert-danger alert-dismissible">
-                                <button type="button" class="close" data-dismiss="alert" aria-hidden="true">&times;</button>
-                                <h5><i class="icon fas fa-check"></i> Erro !!!</h5>
-                                Não foi possível atualizar os dados.
-                            </div>';
-                  }
-              } catch (PDOException $e) {
-                  // Em caso de erro PDO durante a atualização, exibe a mensagem de erro
-                  echo "<strong>ERRO DE PDO= </strong>" . $e->getMessage();
-              }
-          }
-            ?>
+                <div class="card-footer">
+                  <button type="submit" name="upContato" class="btn btn-primary">Finalizar edição do contato</button>
+                </div>
+              </form>
+            </div>
           </div>
-</div>
 
+          <!-- Exibição dos dados -->
           <div class="col-md-6">
-            <!-- /.card-header -->
-            <div class="card-body p-0" style="text-align: center; margin-bottom: 98px">
             <div class="card">
-              <div class="card-header">
-                <h3 class="card-title">Dados do Contatos</h3>
-              </div>
-              <!-- /.card-header -->
-              <div class="card-body p-0" style="text-align: center; margin-bottom: 98px">
-              <?php
-                      // Verifica se a variável $foto_user é igual a 'avatar-padrao.png'
-                      if ($show->foto_contatos == 'avatar-padrao.png') {
-                          // Exibe a imagem do avatar padrão
-                          echo '<img src="../img/avatar_p/' . $show->foto_contatos . '" alt="' . $show->foto_contatos . '" title="' . $show->foto_contatos . '" style="width: 200px; border-radius: 100%; margin-top: 30px">';
-                      } else {
-                          // Exibe a imagem do usuário
-                          echo '<img src="../img/cont/' . $show->foto_contatos . '" alt="' . $show->foto_contatos . '" title="' . $show->foto_contatos . '" style="width: 200px; border-radius: 100%; margin-top: 30px">';
-                      }
-                      ?>
+              <div class="card-header"><h3 class="card-title">Dados do Contato</h3></div>
+              <div class="card-body p-3" style="text-align: center;">
+                <?php if (!empty($foto) && file_exists(__DIR__ . '/uploads/contatos/' . $foto)): ?>
+                  <img src="<?php echo 'uploads/contatos/' . rawurlencode($foto); ?>" alt="Foto do contato" style="max-width: 200px; border-radius: 6px;">
+                <?php else: ?>
+                  <div style="width:200px;height:200px;display:flex;align-items:center;justify-content:center;background:#f0f0f0;margin:0 auto;border-radius:6px;">
+                    Sem foto
+                  </div>
+                <?php endif; ?>
 
-                <h1><?php echo $nome; ?></h1>
-                <strong><?php echo $fone; ?></strong>
-                <p><?php echo $email; ?></p>
+                <h2 style="margin-top:15px;"><?php echo htmlspecialchars($nome); ?></h2>
+                <strong><?php echo htmlspecialchars($fone); ?></strong>
+                <p><?php echo htmlspecialchars($email); ?></p>
               </div>
-              <!-- /.card-body -->
-          </div>
-            <!-- /.card-body -->
-          </div>
-          <!-- /.card -->
+            </div>
           </div>
 
         </div>
-        <!--/.col (right) -->
       </div>
-      <!-- /.row -->
-    </div><!-- /.container-fluid -->
-  </section>
-  <!-- /.content -->
-</div>
-<!-- /.content-wrapper -->
+    </section>
+  </div>
+
+  <!-- Inclua seus scripts JS, por exemplo para mostrar nome do arquivo no custom-file-label -->
+  <script>
+    // script simples para alterar o label do input file (Bootstrap custom-file)
+    document.querySelectorAll('.custom-file-input').forEach(function(input){
+      input.addEventListener('change', function(){
+        var fileName = this.files && this.files.length ? this.files[0].name : 'Arquivo de imagem';
+        var label = this.nextElementSibling;
+        if (label) label.textContent = fileName;
+      });
+    });
+  </script>
+</body>
+</html>
